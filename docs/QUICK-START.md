@@ -1,0 +1,9 @@
+# Copy-and-paste Quick Start prompt
+
+```text
+Use the Recipe Book Playbook repository as the starting point for my own private household cookbook. Read the README, operations guide, API contract, migrations and tests. Before writing code or deploying anything, ask only for material missing requirements: desired name, dietary/tag preferences if any, household role permissions, preferred cloud hosting, whether optional AI link/photo intake or push notifications are wanted, and backup/recovery plan. Do not invent personal data or reuse demo PINs. Propose a concise implementation and deployment plan and wait for my approval.
+
+Build from the existing source rather than redesigning the working app unnecessarily. Keep the interface warm, clean and mobile-first. Preserve owner/guest separation, private storage, explicit-ID revision-checked updates, duplicate protection, optional runtime-pinned webhook intake, archive recovery, scoped backup/restore and export portability. Manual recipes and the bot publishing endpoint must work even without an external intake service. Do not invent macro values, recipe quantities, source attributions or photos. Label estimates and nutrition coverage; use source images only when authorized. Do not create new catalog tags automatically.
+
+Use a new isolated test deployment and unique bindings; generate fresh secrets in the approved hosting secret store and never put them in Git, browser storage, logs or chat. Run the build, validator and all tests; check owner and guest permissions, bot publishing, archive/restore, duplicate handling, backup ZIP recovery, mobile portrait/landscape and offline limitations. Test real integrations separately if enabled. Preserve data and privacy. Do not publish, send invitations, or change production until I approve. Report what you verified and any untested limitations. Provide a short installation guide and a rollback/backup plan.
+```

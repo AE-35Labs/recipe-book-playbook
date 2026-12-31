@@ -1,0 +1,1 @@
+ALTER TABLE recipes ADD COLUMN disliked INTEGER NOT NULL DEFAULT 0 CHECK(disliked IN (0,1));

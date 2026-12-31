@@ -1,0 +1,12 @@
+# Copy to ignored wrangler.toml; replace the placeholders yourself.
+name = "recipe-book"
+main = "dist/server/index.js"
+compatibility_date = "2025-01-01"
+[[d1_databases]]
+binding = "DB"
+database_name = "recipe-book"
+database_id = "REPLACE_WITH_NEW_DATABASE_ID"
+migrations_dir = "drizzle"
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "recipe-book-photos"
