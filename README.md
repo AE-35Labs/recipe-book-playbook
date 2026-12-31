@@ -33,7 +33,7 @@ Open **http://127.0.0.1:4173**. Disposable demo-only PINs: owner `654321`, guest
 ## What it does
 
 - Search and filter a responsive photo gallery or list; sort recipes by time, nutrition, title or recent additions.
-- Scale ingredient quantities in US customary units, with per-serving and batch nutrition, assumptions, equipment, source credit and notes.
+- Scale grouped ingredient quantities in US customary units, distinguish active prep/cook from passive waiting, and show elapsed time, per-serving/batch nutrition and source versus estimated values. Label serving-suggestion images separately from generated images.
 - Cook with readable checklists, step navigation, timers and a supported browser's screen wake lock; record completed cooks.
 - Share an individual recipe as content without granting access to the cookbook. Add the PWA to a phone or tablet home screen.
 - Household PIN access, two roles and scoped API keys; shared favorites/dislikes and bulk tag editing; recoverable 30-day Archive.

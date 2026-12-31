@@ -49,7 +49,7 @@ test('recipe source is linked prominently beneath title and preserved in exports
  let fn=app.slice(app.indexOf('function sourceMarkup('),app.indexOf('function renderDetail('));
  const escape=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const ctx={URL,e:escape,S:{servings:2,offline:false},fmt:String,humanTime:String,banner:()=>'',favoriteButton:()=>'',photo:()=>'',tags:()=>'',cookedLabel:()=>'',lastCooked:()=>'',quantity:String};
- runInNewContext(app.slice(app.indexOf('const unitLabel='),app.indexOf('function humanTime('))+fn,ctx);
+ runInNewContext(app.slice(app.indexOf('const unitLabel='),app.indexOf('function el('))+fn,ctx);
  const source={...base,title:'Import fixture',sourceAttribution:'Example Kitchen · Test Author',sourceUrl:'https://food.example.com/example-recipe/',totalMinutes:15};
  const markup=ctx.detailMarkup(source);
  assert.ok(markup.indexOf('class="recipe-source"')>markup.indexOf('<h1>Import fixture</h1>'));
@@ -78,7 +78,7 @@ test('equipment and ingredient groups persist, render scaled and independently c
  const {runInNewContext}=await import('node:vm');const app=await (await req('/app.js')).text();
  const fn=app.slice(app.indexOf('function equipmentMarkup('),app.indexOf('function detailMarkup('));
  const ctx={e:x=>String(x??'').replaceAll('<','&lt;').replaceAll('>','&gt;'),S:{servings:4,cooked:new Set(['i2'])},quantity:(n,f)=>n===null?'':String(n*f)};
- runInNewContext(app.slice(app.indexOf('const unitLabel='),app.indexOf('function humanTime('))+fn,ctx);
+ runInNewContext(app.slice(app.indexOf('const unitLabel='),app.indexOf('function el('))+fn,ctx);
  assert.match(ctx.equipmentMarkup(r),/Cast-iron skillet.*Food processor/);
  let detail=ctx.ingredientGroups(r);
  assert.equal((detail.match(/>Patties<\/h3>/g)||[]).length,1);assert.match(detail,/>2 lb<\/span><span>Beef/);assert.match(detail,/>8 slices<\/span><span>Cheese/);assert.match(detail,/>Other ingredients</);assert.match(detail,/To taste/);
@@ -669,7 +669,7 @@ test('bulk tag limit and duplicate/stale selections are atomic; UI is opt-in and
 
 test('compact partial nutrition on both gallery layouts preserves data, full and unknown states',async()=>{
  const req=requester(localEnv()),js=await(await req('/app.js')).text(),css=await(await req('/style.css')).text(),{runInNewContext}=await import('node:vm'),ctx={e:String,fmt:x=>x==null?'—':String(x)};
- runInNewContext(js.slice(js.indexOf('function macroCard('),js.indexOf('function tags(')),ctx);
+ runInNewContext(js.slice(js.indexOf('function nutritionBasisLabel('),js.indexOf('function timeSummary('))+js.slice(js.indexOf('function macroCard('),js.indexOf('function tags(')),ctx);
  const m={calories:635,protein:40,fat:50,carbs:4};
  const partial=ctx.macroCard(m,{nutritionScope:'partial',nutritionScopeNote:'Very long details should be visible only in detail.'});
  assert.match(partial,/635/);assert.match(partial,/40g/);assert.match(partial,/50g/);assert.match(partial,/4g<sup class="nutrition-marker" aria-hidden="true">\*<\/sup>/);
@@ -780,7 +780,7 @@ test('verified scoped backup and owner-only ZIP restore preserve recipe identity
  const source=localEnv(),request=requester(source),owner=await login(request),oh={Cookie:owner,Origin:o,'Content-Type':'application/json'};
  const guestLogin=await request('/api/login','POST',{Origin:o,'Content-Type':'application/json'},{pin:'123456'}),guest=guestLogin.headers.getSetCookie().map(x=>x.split(';')[0]).join('; '),gh={Cookie:guest,Origin:o};
  const png=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM1UAAAAASUVORK5CYII=','base64'));
- const f=new FormData();f.append('recipe',JSON.stringify({...base,title:'Guest card',photo:{origin:'personal',alt:'A photo'}}));f.append('photo',new Blob([png],{type:'image/png'}),'food.png');
+ const f=new FormData();f.append('recipe',JSON.stringify({...base,title:'Guest card',passiveMinutes:45,passiveTimeNote:'Chill 45 minutes.',nutritionBasis:'estimated',photo:{origin:'personal',alt:'A serving suggestion'}}));f.append('photo',new Blob([png],{type:'image/png'}),'food.png');
  const g=await(await request('/api/recipes','POST',{...gh,'Idempotency-Key':'owned-by-guest'},f)).json();
  assert.equal((await request('/api/recipes/'+g.id+'/favorite','PUT',oh,{favorite:true})).status,200);
  assert.equal((await request('/api/recipes/'+g.id+'/cooked','POST',{...oh,'Idempotency-Key':'cook-for-guest'})).status,200);
@@ -797,6 +797,7 @@ test('verified scoped backup and owner-only ZIP restore preserve recipe identity
  const response=await request('/api/backup','GET',backupAuth);assert.equal(response.status,200);const zip=new Uint8Array(await response.arrayBuffer());
  assert.ok(!Buffer.from(zip).includes(Buffer.from('local-backup-read-only')));
  const expected=await(await request('/api/export?format=json','GET',oh)).json();
+ const savedGuest=expected.recipes.find(x=>x.id===g.id);assert.equal(savedGuest.passiveMinutes,45);assert.equal(savedGuest.passiveTimeNote,'Chill 45 minutes.');assert.equal(savedGuest.nutritionBasis,'estimated');
  const target=localEnv(),r=requester(target),c=await login(r);
  const raw=(path,headers={},body=zip,env=target)=>worker.fetch(new Request(o+path,{method:'POST',headers:{Origin:o,'Content-Type':'application/zip',...headers},body}),env,{waitUntil:p=>p.catch(()=>{})});
  const validate='/api/admin/restore?mode=validate',apply='/api/admin/restore?mode=apply';
@@ -835,6 +836,7 @@ test('legacy restore supports original ZIPs and rejects invalid schemas, relatio
  const source=localEnv(),req=requester(source),c=await login(req),oh={Cookie:c,Origin:o,'Content-Type':'application/json'};
  const rec=await(await req('/api/recipes','POST',{...oh,'Idempotency-Key':'legacy'},base)).json();
  const rawData=await(await req('/api/export?format=json','GET',oh)).json();
+ for(const r of rawData.recipes){delete r.passiveMinutes;delete r.passiveTimeNote;delete r.nutritionBasis;}
  const {zipStream}=await import('../dist/server/index.js');
  const zipFor=async(data,extras=[])=>new Uint8Array(await new Response(zipStream([['recipes.json',JSON.stringify(data)],['recipes.md','# Legacy backup'],...extras])).arrayBuffer());
  const target=localEnv(),r=requester(target),cookie=await login(r);
@@ -893,4 +895,28 @@ test('webhook egress is pinned by the runtime, rejects other URLs and becomes di
  assert.equal((await req('/api/intake','POST',oh,{url:'https://food.example.com/recipe'})).status,503);
  assert.equal((await req('/api/import','POST',oh,{url:'https://food.example.com/recipe'})).status,410);
  assert.equal((await req('/api/recipes','POST',{...bot,'Idempotency-Key':'manual-still-works'},base)).status,201);
+});
+
+test('optional waiting time and nutrition basis survive API, update, export and legacy reads',async()=>{
+ const env=localEnv(),req=requester(env);
+ let res=await req('/api/recipes','POST',{...bot,'Idempotency-Key':'passive-test'},{...base,passiveMinutes:2880,passiveTimeNote:'Chill 2–3 days.',nutritionBasis:'estimated'});
+ assert.equal(res.status,201);let r=await res.json();assert.equal(r.passiveMinutes,2880);assert.equal(r.totalMinutes,2895);assert.equal(r.nutritionBasis,'estimated');assert.equal(r.passiveTimeNote,'Chill 2–3 days.');
+ assert.equal((await req('/api/recipes','POST',{...bot,'Idempotency-Key':'negative-rest'},{...base,passiveMinutes:-1})).status,400);
+ assert.equal((await req('/api/recipes','POST',{...bot,'Idempotency-Key':'wrong-basis'},{...base,nutritionBasis:'invented'})).status,400);
+ res=await req('/api/recipes/'+r.id,'PUT',{...bot,'If-Match':'"1"'},{...base,passiveMinutes:120,passiveTimeNote:'Freeze 2 hours.',nutritionBasis:'source'});assert.equal(res.status,200);r=await res.json();assert.equal(r.totalMinutes,135);assert.equal(r.nutritionBasis,'source');
+ res=await req('/api/recipes','POST',{...bot,'Idempotency-Key':'legacy-time'},{...base,macroNotes:'Estimated from ingredient amounts.'});r=await res.json();assert.equal(r.passiveMinutes,0);assert.equal(r.totalMinutes,15);assert.equal(r.nutritionBasis,'estimated');
+});
+test('serving scaler never scales repeated grouped quantities twice',async()=>{
+ const js=await(await requester(localEnv())('/app.js')).text(),{runInNewContext}=await import('node:vm'),ctx={};runInNewContext(js.slice(js.indexOf('const fmt='),js.indexOf('function el(')),ctx);
+ const r={servings:1,ingredients:[{name:'Cream',unit:'cup',quantity:1,group:'Filling'},{name:'Cream',unit:'cup',quantity:2,group:'Topping'}]};
+ assert.equal(ctx.scaledDirection('Add 1 cup cream to filling and 2 cups cream to topping.',r,2),'Add 2 cup cream to filling and 4 cups cream to topping.');
+ assert.equal(ctx.humanTime(2880),'2 days');assert.match(ctx.timeSummary({...r,prepMinutes:5,cookMinutes:10,passiveMinutes:60,totalMinutes:75}),/Rest\/chill 1 hr.*Elapsed at least 1 hr 15 min/);
+});
+
+test('serving-suggestion photo has independent explicit label and AI origin is always shown',async()=>{
+ const js=await(await requester(localEnv())('/app.js')).text(),{runInNewContext}=await import('node:vm'),ctx={e:String};runInNewContext(js.slice(js.indexOf('function photo('),js.indexOf('function macroCard(')),ctx);
+ assert.match(ctx.photo({photo:{url:'/image',origin:'original',alt:'Burger (serving suggestion)'}}),/Serving suggestion/);
+ assert.doesNotMatch(ctx.photo({photo:{url:'/image',origin:'original',alt:'A plain bun'}}),/Serving suggestion|AI-generated/);
+ const output=ctx.photo({photo:{url:'/image',origin:'ai',alt:'Serving suggestion: assembled burger'}});assert.match(output,/AI-generated/);assert.match(output,/Serving suggestion/);
+ assert.match(ctx.photo({photo:{url:'/image',origin:'ai',alt:'Plain bun'}}),/AI-generated/);
 });

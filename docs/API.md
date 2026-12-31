@@ -29,6 +29,8 @@ POST/PUT accepts `application/json` or `multipart/form-data` consisting of `reci
   "servings": 2,
   "prepMinutes": 15,
   "cookMinutes": 0,
+  "passiveMinutes": 30,
+  "passiveTimeNote": "Chill 30 minutes before serving.",
   "timeEstimated": true,
   "timeNotes": "Estimated prep time.",
   "tags": ["salad", "quick"],
@@ -41,6 +43,7 @@ POST/PUT accepts `application/json` or `multipart/form-data` consisting of `reci
   "directions": ["Drain the chickpeas.", "Toss with lemon juice and season to taste."],
   "macrosPerServing": {"calories": 210, "protein": 10, "fat": 4, "carbs": 33},
   "nutritionScope": "full",
+  "nutritionBasis": "estimated",
   "macroNotes": "Synthetic illustrative values; not a verified nutrition calculation.",
   "sourceNotes": "",
   "notes": "",
@@ -50,11 +53,11 @@ POST/PUT accepts `application/json` or `multipart/form-data` consisting of `reci
 }
 ```
 
-Required title, integer servings (1–1000), prep/cook minutes (0–10080), 1–150 ingredient rows, 1–100 direction strings, and bot publishing macros unless nutrition is unknown. Tag and equipment arrays max 30 each. Ingredient units: empty string, each, tsp, tbsp, cup, fl oz, oz, lb, pt, qt, gal, pinch, dash, clove, slice, can, package, to taste, not specified, as needed. Use US customary units and °F for ingredient directions; nutrition grams/kcal remain standard. Null quantity is appropriate for unspecified amounts. Never invent unsupported quantities, servings or cooking directions; explain uncertain timing. Existing tag catalog is authoritative for bot submissions, with server enrichment constrained to that catalog. List substantial cooking equipment, not routine measuring utensils.
+Required title, integer servings (1–1000), prep/cook minutes (0–10080), 1–150 ingredient rows, 1–100 direction strings, and bot publishing macros unless nutrition is unknown. Tag and equipment arrays max 30 each. Ingredient units: empty string, each, tsp, tbsp, cup, fl oz, oz, lb, pt, qt, gal, pinch, dash, clove, slice, can, package, to taste, not specified, as needed. Use US customary units and °F for ingredient directions; nutrition grams/kcal remain standard. Null quantity is appropriate for unspecified amounts. Never invent unsupported quantities, servings or cooking directions; explain uncertain timing. Optional `passiveMinutes` (integer 0–100800, default 0) records additional non-overlapping rest, chill, marinate or proof time; `passiveTimeNote` (up to 500 characters) explains waiting and ranges. Active prep/cook and passive time must not double-count; elapsed time drives sorting/filtering. For grouped ingredients use explicit group references and portions in directions, with per-piece amounts marked as such. Existing tag catalog is authoritative for bot submissions, with server enrichment constrained to that catalog. List substantial cooking equipment, not routine measuring utensils.
 
-Nutrition scope: full, partial or unknown. Partial requires a short `nutritionScopeNote` (what the values cover and omit); unknown requires explanatory scope note and null macros. Distinguish source-stated nutrition from estimated quantities and assumptions. Whole-batch values derive from per-serving and servings. Avoid false precision. Personal notes belong to the household; put source-related material in `sourceNotes`.
+Nutrition scope: full, partial or unknown. Partial requires a short `nutritionScopeNote` (what the values cover and omit); unknown requires explanatory scope note and null macros. Independent of scope, `nutritionBasis` is `source`, `estimated` or `unknown` (optional for legacy clients; inferred from existing notes where possible). Distinguish source-stated nutrition from estimated quantities and assumptions. Whole-batch values derive from per-serving and servings. Avoid false precision. Personal notes belong to the household; put source-related material in `sourceNotes`.
 
-For a dish image, set `photo` to `{"origin":"original","alt":"Concise description"}` (or origin `personal`/`ai`) and attach the actual image bytes. Preserve an existing image by omitting a replacement on PUT, set `removePhoto:true` to remove intentionally, or attach a new replacement. Original images are preferred where authorized and relevant; source credit is not a license. Prefer clean stills of the dish instead of social-media UI, play icons or screenshots; if no usable authorized source image exists, a representative original image may be generated and labeled AI. Never hotlink a remote image or disclose source credentials.
+For a dish image, set `photo` to `{"origin":"original","alt":"Concise description"}` (or origin `personal`/`ai`) and attach the actual image bytes. Preserve an existing image by omitting a replacement on PUT, set `removePhoto:true` to remove intentionally, or attach a new replacement. Original images are preferred where authorized and relevant; source credit is not a license. Prefer clean stills of the dish instead of social-media UI, play icons or screenshots; if no usable authorized source image exists, a representative original image may be generated and labeled AI. If a photo shows a finished serving containing items outside the recipe, begin its alt text with "Serving suggestion:" and explain what the recipe actually covers; the app displays that label separately from AI origin. Reject conversation screenshots, nutrition-label screenshots, promotional overlays, misleading raw prep and unrelated dishes. Credit the actual image source, not a different recipe merely by the same author. Never hotlink a remote image or disclose source credentials.
 
 ## Optional link/photo job processor
 
