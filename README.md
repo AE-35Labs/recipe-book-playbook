@@ -2,7 +2,21 @@
 
 A mobile-first household cookbook that can run in a cloud-hosted Worker, with shared recipes, private access, and an optional AI-assisted publishing API. Adapt this implementation to your own household and preferred assistant. No real household recipes, source credentials or deployed account IDs are included.
 
-## Quick start
+## Copy and paste the following prompt into your preferred AI:
+
+Give your preferred AI coding assistant the block below and access to this repository. It will guide you through planning, configuring and testing your own cookbook before you approve deployment.
+
+```text
+Use the Recipe Book Playbook repository (https://github.com/AE-35Labs/recipe-book-playbook) as the starting point for my own private household cookbook. Read the README, operations guide, API contract, migrations and tests. Before writing code or deploying anything, ask only for material missing requirements: desired name, dietary/tag preferences if any, household role permissions, preferred cloud hosting, whether optional AI link/photo intake or push notifications are wanted, and backup/recovery plan. Do not invent personal data or reuse demo PINs. Propose a concise implementation and deployment plan and wait for my approval.
+
+Build from the existing source rather than redesigning the working app unnecessarily. Keep the interface warm, clean and mobile-first. Preserve owner/guest separation, private storage, explicit-ID revision-checked updates, duplicate protection, optional runtime-pinned webhook intake, archive recovery, scoped backup/restore and export portability. Manual recipes and the bot publishing endpoint must work even without an external intake service. Do not invent macro values, recipe quantities, source attributions or photos. Label estimates and nutrition coverage; use source images only when authorized. Do not create new catalog tags automatically.
+
+Use a new isolated test deployment and unique bindings; generate fresh secrets in the approved hosting secret store and never put them in Git, browser storage, logs or chat. Run the build, validator and all tests; check owner and guest permissions, bot publishing, archive/restore, duplicate handling, backup ZIP recovery, mobile portrait/landscape and offline limitations. Test real integrations separately if enabled. Preserve data and privacy. Do not publish, send invitations, or change production until I approve. Report what you verified and any untested limitations. Provide a short installation guide and a rollback/backup plan.
+```
+
+The same prompt is also available in [docs/QUICK-START.md](docs/QUICK-START.md).
+
+## Local quick start
 
 Requires Node 24 and Bash. The app has no runtime npm dependencies.
 
@@ -26,10 +40,6 @@ Open **http://127.0.0.1:4173**. Disposable demo-only PINs: owner `654321`, guest
 - Manual entry works without an AI provider. Optional trusted webhook intake supports links and uploaded recipe-page photos, multi-recipe selection, idempotent publication and private failure notices. AI recipe extraction itself is an external integration, not bundled.
 - Download JSON, Markdown or full ZIP backups with images and recovery metadata. Restore a verified ZIP to an empty deployment.
 - Light/dark themes, versioned offline app shell and previously opened recipe support; not all features work offline.
-
-## Rebuild with your preferred AI assistant
-
-Copy [the Quick Start prompt](docs/QUICK-START.md) into your preferred coding assistant and give it access to this repository. It explains how to plan, personalize, build, test, deploy and operate the app without sharing a personal account or private recipes.
 
 ## Deploy and maintain
 
