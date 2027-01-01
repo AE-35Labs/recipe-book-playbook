@@ -920,3 +920,76 @@ test('serving-suggestion photo has independent explicit label and AI origin is a
  const output=ctx.photo({photo:{url:'/image',origin:'ai',alt:'Serving suggestion: assembled burger'}});assert.match(output,/AI-generated/);assert.match(output,/Serving suggestion/);
  assert.match(ctx.photo({photo:{url:'/image',origin:'ai',alt:'Plain bun'}}),/AI-generated/);
 });
+
+test('Guest remains unchanged, obsolete importer is unavailable and support reports coalesce across household devices',async()=>{
+ const env=localEnv(),calls=[],oldFetch=globalThis.fetch,oldError=console.error;
+ globalThis.fetch=async(url,opts)=>{calls.push(JSON.parse(opts.body));return new Response('ok',{status:200})};
+ console.error=()=>{};
+ const req=(p,m='GET',headers={},obj)=>worker.fetch(new Request(o+p,{method:m,headers,body:obj===undefined?undefined:JSON.stringify(obj)}),env);
+ try{
+  const owner=await login(req),oh={Cookie:owner,Origin:o,'Content-Type':'application/json'};
+  const g=await req('/api/login','POST',{Origin:o,'Content-Type':'application/json'},{pin:'123456'});
+  assert.equal((await g.json()).role,'guest');const gh={Cookie:g.headers.getSetCookie().find(v=>v.startsWith('recipe_session=')).split(';')[0],Origin:o,'Content-Type':'application/json'};
+  assert.equal((await req('/api/intake/config','POST',oh,{url:'https://hooks.example.com/automations/webhook/test-intake',senderKey:'local-only-fixture-sender-secret'})).status,200);
+  assert.equal((await req('/api/import','POST',gh,{url:'https://food.example.com/unused'})).status,410);assert.equal(calls.length,0);
+  assert.equal((await req('/api/recipes','GET',gh)).status,200);
+  const mkReport=()=>({id:crypto.randomUUID(),operation:'create',failureType:'unexpected-response',status:500});
+  const reports=await Promise.all(Array.from({length:16},(_,i)=>req('/api/support/save-failure','POST',i%2?oh:gh,mkReport())));
+  assert.ok(reports.every(r=>r.status===200));
+  const responses=await Promise.all(reports.map(r=>r.json()));assert.equal(responses.filter(r=>r.coalesced).length,15);
+  assert.equal(calls.filter(x=>x.kind==='recipe-failure').length,1);
+  assert.equal(env.db.prepare('SELECT COUNT(*) AS n FROM recipe_support_failures').get().n,1);
+  assert.equal((await req('/api/support/save-failure','POST',{},mkReport())).status,401);
+  const edit=await req('/api/support/save-failure','POST',gh,{...mkReport(),operation:'edit'});assert.equal(edit.status,200);
+  assert.equal(calls.filter(x=>x.kind==='recipe-failure').length,2);
+  // Expired buckets admit a fresh report; no permanent lockout or PIN changes.
+  env.db.exec("UPDATE attempts SET expires_at=0 WHERE key LIKE 'client-support:%'");
+  assert.equal((await req('/api/support/save-failure','POST',gh,mkReport())).status,200);assert.equal(calls.filter(x=>x.kind==='recipe-failure').length,3);
+  assert.equal((await req('/api/intake','POST',gh,{url:'https://food.example.com/new'})).status,202);
+ }finally{globalThis.fetch=oldFetch;console.error=oldError}
+});
+
+test('Intake atomically checks actor, household and pending limits; mixed URL/photo reservations preserve guest access',async()=>{
+ const env=localEnv(),calls=[],oldFetch=globalThis.fetch;
+ globalThis.fetch=async(url,opts)=>{calls.push(JSON.parse(opts.body));return new Response('ok',{status:200})};
+ const req=(p,m='GET',headers={},obj)=>worker.fetch(new Request(o+p,{method:m,headers,body:obj===undefined?undefined:obj instanceof FormData?obj:JSON.stringify(obj)}),env);
+ try{
+  const owner=await login(req),oh={Cookie:owner,Origin:o,'Content-Type':'application/json'};
+  const g=await req('/api/login','POST',{Origin:o,'Content-Type':'application/json'},{pin:'123456'}),gh={Cookie:g.headers.getSetCookie().find(v=>v.startsWith('recipe_session=')).split(';')[0],Origin:o,'Content-Type':'application/json'};
+  assert.equal((await req('/api/intake/config','POST',oh,{url:'https://hooks.example.com/automations/webhook/test-intake',senderKey:'local-only-fixture-sender-secret'})).status,200);
+  let burst=await Promise.all(Array.from({length:14},(_,i)=>req('/api/intake','POST',gh,{url:'https://food.example.com/burst-'+i})));
+  assert.equal(burst.filter(r=>r.status===202).length,8);assert.equal(burst.filter(r=>r.status===429).length,6);
+  const ownerBurst=await Promise.all(Array.from({length:8},(_,i)=>req('/api/intake','POST',oh,{url:'https://food.example.com/owner-'+i})));
+  assert.equal(ownerBurst.filter(r=>r.status===202).length,4);assert.equal(ownerBurst.filter(r=>r.status===429).length,4);
+  assert.equal(calls.filter(x=>x.kind==='recipe-intake').length,12);
+  // Simulate completed jobs and previous authorized uploads across multiple devices.
+  // Current actor is below 8 but global household count is 40.
+  env.db.exec("UPDATE recipe_intake SET status='completed',actor='other-device'");
+  const stamp=new Date().toISOString(),ins=env.db.prepare("INSERT INTO recipe_intake(id,source_url,actor,status,submitted_at,updated_at) VALUES(?,?,?,'completed',?,?)");
+  for(let i=0;i<28;i++)ins.run(crypto.randomUUID(),'https://food.example.com/historical-'+i,'other-device-'+i,stamp,stamp);
+  assert.equal((await req('/api/intake','POST',gh,{url:'https://food.example.com/over-global'})).status,429);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM1UAAAAASUVORK5CYII=','base64');
+  const form=()=>{const f=new FormData();f.append('photos',new Blob([png],{type:'image/png'}),'fixture.png');return f};
+  const ph={Cookie:gh.Cookie,Origin:o};assert.equal((await req('/api/intake/photo','POST',ph,form())).status,429);assert.equal(env.objects.size,0);
+  env.db.exec("UPDATE recipe_intake SET submitted_at='2020-01-01T00:00:00.000Z'");
+  assert.equal((await req('/api/intake/photo','POST',ph,form())).status,202);assert.equal(env.objects.size,1);
+  assert.equal((await req('/api/intake','POST',gh,{url:'https://food.example.com/next'})).status,202);
+ }finally{globalThis.fetch=oldFetch}
+});
+
+test('Repeated server failures retain durable evidence without repeatedly waking support',async()=>{
+ const env=localEnv(),calls=[],oldFetch=globalThis.fetch,oldError=console.error;
+ globalThis.fetch=async(url,opts)=>{calls.push(JSON.parse(opts.body));return new Response('ok',{status:200})};console.error=()=>{};
+ const req=(p,m='GET',headers={},obj)=>worker.fetch(new Request(o+p,{method:m,headers,body:obj===undefined?undefined:JSON.stringify(obj)}),env);
+ try{
+  const owner=await login(req),oh={Cookie:owner,Origin:o,'Content-Type':'application/json'};
+  await req('/api/intake/config','POST',oh,{url:'https://hooks.example.com/automations/webhook/test-intake',senderKey:'local-only-fixture-sender-secret'});
+  const recipe=await(await req('/api/recipes','POST',{...oh,'Idempotency-Key':'server-fixture'},base)).json();
+  for(let i=0;i<5;i++)assert.equal((await req('/api/recipes/'+recipe.id,'PUT',{...oh,'If-Match':'"999"'},base)).status,412);
+  assert.equal(calls.filter(x=>x.kind==='recipe-failure').length,1);
+  assert.equal(env.db.prepare('SELECT COUNT(*) AS n FROM recipe_support_failures').get().n,5);
+  env.db.exec("UPDATE attempts SET expires_at=0 WHERE key LIKE 'server-support-alert:%'");
+  assert.equal((await req('/api/recipes/'+recipe.id,'PUT',{...oh,'If-Match':'"999"'},base)).status,412);
+  assert.equal(calls.filter(x=>x.kind==='recipe-failure').length,2);
+ }finally{globalThis.fetch=oldFetch;console.error=oldError}
+});

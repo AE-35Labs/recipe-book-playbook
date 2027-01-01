@@ -682,6 +682,12 @@ async function expireIntakePhotos(env,ctx){
   await cleanupIntakePhotos(env,row.id)
  }
 }
+// All intake reservations are made by a single conditional SQL insert. A
+// preliminary count is only a UX optimization; it is not the security boundary.
+const INTAKE_PENDING_LIMIT=12,INTAKE_ACTOR_HOURLY=8,INTAKE_HOUSEHOLD_HOURLY=40;
+const intakeQuotaSQL="(SELECT COUNT(*) FROM recipe_intake WHERE status IN ('queued','dispatched','processing'))<? AND (SELECT COUNT(*) FROM recipe_intake WHERE actor=? AND submitted_at>?)<? AND (SELECT COUNT(*) FROM recipe_intake WHERE submitted_at>?)<?";
+function intakeQuotaArgs(actor,t=now()){const cutoff=new Date(t-3600000).toISOString();return [INTAKE_PENDING_LIMIT,actor,cutoff,INTAKE_ACTOR_HOURLY,cutoff,INTAKE_HOUSEHOLD_HOURLY]}
+async function checkIntakeQuota(env,actor){const allowed=await first(env,'SELECT '+intakeQuotaSQL+' AS allowed',...intakeQuotaArgs(actor));if(!allowed?.allowed)fail(429,'Recipe submission limit reached; try again later')}
 async function queuePhotoIntake(req,env,auth,ctx){
  requireAuth(auth,true);
  if(!(await readIntakeConfig(env)))fail(503,'Recipe Bot connection is not configured yet. Manual entry is still available.');
@@ -696,14 +702,13 @@ async function queuePhotoIntake(req,env,auth,ctx){
  const duplicate=await first(env,"SELECT * FROM recipe_intake WHERE source_url=? AND status IN ('queued','dispatched','processing')",source);if(duplicate)return json({submission:intakeMaterial(duplicate),duplicate:true},200);
  const previous=await first(env,"SELECT i.recipe_id,r.deleted_at FROM recipe_intake i JOIN recipes r ON r.id=i.recipe_id WHERE i.source_url=? AND i.status='completed' ORDER BY i.updated_at DESC LIMIT 1",source);
  if(previous){if(previous.deleted_at)fail(409,'This recipe is in the Archive. Open Settings → Archive to restore it.');return json({existing:true,recipeId:previous.recipe_id},200)}
- const active=await first(env,"SELECT COUNT(*) AS count FROM recipe_intake WHERE status IN ('queued','dispatched','processing')");if(active.count>=12)fail(429,'Too many pending recipe requests; try later');
- const recent=await first(env,'SELECT COUNT(*) AS count FROM recipe_intake WHERE actor=? AND submitted_at>?',auth.actor,new Date(now()-3600000).toISOString());if(recent.count>=8)fail(429,'Recipe submission limit reached; try again later');
+ await checkIntakeQuota(env,auth.actor);
  const id=crypto.randomUUID(),ts=new Date().toISOString(),keys=[];
  // Store only private objects. The authenticated job endpoints never expose a public object URL.
  try{
   for(let i=0;i<scans.length;i++){const key='intake/'+id+'/'+String(i+1);await env.BUCKET.put(key,scans[i].b,{httpMetadata:{contentType:scans[i].type}});keys.push(key)}
-  const [inserted]=await env.DB.batch([stmt(env,"INSERT INTO recipe_intake (id,source_url,actor,status,submitted_at,updated_at,kind,source_note,page_count,requester_session) VALUES (?,?,?,'queued',?,?,'photo',?,?,?)",id,source,auth.actor,ts,ts,sourceNote,scans.length,auth.hash),...scans.map((photo,i)=>stmt(env,'INSERT INTO recipe_intake_photos VALUES (?,?,?,?,?)',id,i+1,keys[i],photo.type,photo.b.length))]);
-  if(!inserted.meta.changes)throw Error('Recipe request not stored')
+  const [inserted]=await env.DB.batch([stmt(env,"INSERT OR IGNORE INTO recipe_intake (id,source_url,actor,status,submitted_at,updated_at,kind,source_note,page_count,requester_session) SELECT ?,?,?,'queued',?,?,'photo',?,?,? WHERE "+intakeQuotaSQL,id,source,auth.actor,ts,ts,sourceNote,scans.length,auth.hash,...intakeQuotaArgs(auth.actor)),...scans.map((photo,i)=>stmt(env,'INSERT INTO recipe_intake_photos SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM recipe_intake WHERE id=?)',id,i+1,keys[i],photo.type,photo.b.length,id))]);
+  if(!inserted.meta.changes){await checkIntakeQuota(env,auth.actor);fail(409,'Recipe request changed; reload')}
  }catch(e){for(const key of keys)await env.BUCKET.delete(key).catch(()=>{});const prior=await first(env,"SELECT * FROM recipe_intake WHERE source_url=? AND status IN ('queued','dispatched','processing')",source);if(prior)return json({submission:intakeMaterial(prior),duplicate:true},200);throw e}
  const row=await first(env,'SELECT * FROM recipe_intake WHERE id=?',id),promise=dispatchIntake(env,row,ctx).catch(()=>console.error('recipe-photo-intake dispatch failed'));if(ctx?.waitUntil)ctx.waitUntil(promise);else await promise;
  return json({submission:intakeMaterial(row)},202)
@@ -840,10 +845,9 @@ async function queueIntake(req,env,auth,ctx,m){
  await purgeExpiredTrash(env);if(await deletedSource(env,source))fail(409,'This recipe is in the Archive. Open Settings → Archive to restore it.');
  const duplicate=await first(env,"SELECT * FROM recipe_intake WHERE source_url=? AND status IN ('queued','dispatched','processing')",source);if(duplicate){if(duplicate.options_json&&duplicate.actor!==auth.actor)fail(409,'Someone in your household is already choosing recipes from this link');return json({submission:await richIntakeMaterial(env,duplicate),duplicate:true},200)}
  if(!(await readIntakeConfig(env)))fail(503,'Recipe Bot connection is not configured yet. Manual entry is still available.');
- const t=now();let active=await first(env,"SELECT COUNT(*) AS count FROM recipe_intake WHERE status IN ('queued','dispatched','processing')");if(active.count>=12)fail(429,'Too many pending recipe requests; try later');
- const recent=await first(env,'SELECT COUNT(*) AS count FROM recipe_intake WHERE actor=? AND submitted_at>?',auth.actor,new Date(t-3600000).toISOString());if(recent.count>=8)fail(429,'Recipe submission limit reached; try again later');
- const id=crypto.randomUUID(),ts=new Date().toISOString();let inserted=await run(env,"INSERT OR IGNORE INTO recipe_intake (id,source_url,actor,status,submitted_at,updated_at,requester_session,options_json) VALUES (?,?,?,?,?,?,?,?)",id,source,auth.actor,known?'processing':'queued',ts,ts,auth.hash,known?.options_json??null);
- if(!inserted.meta.changes){let prior=await first(env,"SELECT * FROM recipe_intake WHERE source_url=? AND status IN ('queued','dispatched','processing')",source);if(prior){if(prior.options_json&&prior.actor!==auth.actor)fail(409,'Someone in your household is already choosing recipes from this link');return json({submission:await richIntakeMaterial(env,prior),duplicate:true},200)}fail(409,'Recipe request changed; reload')}
+ await checkIntakeQuota(env,auth.actor);
+ const id=crypto.randomUUID(),ts=new Date().toISOString();let inserted=await run(env,"INSERT OR IGNORE INTO recipe_intake (id,source_url,actor,status,submitted_at,updated_at,requester_session,options_json) SELECT ?,?,?,?,?,?,?,? WHERE "+intakeQuotaSQL,id,source,auth.actor,known?'processing':'queued',ts,ts,auth.hash,known?.options_json??null,...intakeQuotaArgs(auth.actor));
+ if(!inserted.meta.changes){let prior=await first(env,"SELECT * FROM recipe_intake WHERE source_url=? AND status IN ('queued','dispatched','processing')",source);if(prior){if(prior.options_json&&prior.actor!==auth.actor)fail(409,'Someone in your household is already choosing recipes from this link');return json({submission:await richIntakeMaterial(env,prior),duplicate:true},200)}await checkIntakeQuota(env,auth.actor);fail(409,'Recipe request changed; reload')}
  let row=await first(env,'SELECT * FROM recipe_intake WHERE id=?',id);
  if(known)return json({submission:await richIntakeMaterial(env,row)},202);
  const promise=dispatchIntake(env,row,ctx).catch(()=>console.error('recipe-intake dispatch processing failed'));if(ctx?.waitUntil)ctx.waitUntil(promise);else await promise;
@@ -881,10 +885,31 @@ async function intakeJob(req,env,auth,id,action,ctx){
  }else fail(400,'Invalid submission outcome');
  row=await first(env,'SELECT * FROM recipe_intake WHERE id=?',id);if(row.kind==='photo'&&['completed','failed'].includes(row.status))await cleanupIntakePhotos(env,id).catch(()=>console.error('Recipe scan cleanup will retry'));return json({submission:intakeMaterial(row)})
 }
+async function claimClientSupportReport(env,operation,failureType){
+ const t=now(),upsert=" ON CONFLICT(key) DO UPDATE SET count=CASE WHEN expires_at>? THEN count+1 ELSE 1 END,expires_at=CASE WHEN expires_at>? THEN expires_at ELSE excluded.expires_at END WHERE expires_at<=? OR count<?";
+ const group='client-support:'+operation+':'+failureType;
+ const [category,total]=await env.DB.batch([
+  stmt(env,'INSERT INTO attempts VALUES (?,?,?)'+upsert,group,1,t+5*60000,t,t,t,1),
+  stmt(env,'INSERT INTO attempts SELECT ?,?,? WHERE changes()>0'+upsert,'client-support:all',1,t+15*60000,t,t,t,6)
+ ]);
+ return !!category.meta.changes&&!!total.meta.changes
+}
 async function alertSaveFailure(env,report){
  // User-correctable entry errors remain in the inbox; meaningful failures notify the configured service.
  if(report.origin==='household-app'&&report.status!==null&&report.status<500&&![409,412].includes(report.status)&&report.operation!=='intake')return;
  if(!(await readIntakeConfig(env)))return;
+ // Server-confirmed failures keep every durable record; equivalent alerts
+ // share a cooldown so repeated conflicts cannot repeatedly wake the bot.
+ // Browser fallback reports have their own stricter admission limit above.
+ if(!['connection','unexpected-response'].includes(report.errorType)){
+  const t=now(),group='server-support-alert:'+report.origin+':'+report.operation+':'+String(report.status??'none')+':'+await digest(report.reason);
+  const upsert=" ON CONFLICT(key) DO UPDATE SET count=CASE WHEN expires_at>? THEN count+1 ELSE 1 END,expires_at=CASE WHEN expires_at>? THEN expires_at ELSE excluded.expires_at END WHERE expires_at<=? OR count<?";
+  const [category,total]=await env.DB.batch([
+   stmt(env,'INSERT INTO attempts VALUES (?,?,?)'+upsert,group,1,t+5*60000,t,t,t,1),
+   stmt(env,'INSERT INTO attempts SELECT ?,?,? WHERE changes()>0'+upsert,'server-support-alert:all',1,t+15*60000,t,t,t,12)
+  ]);
+  if(!category.meta.changes||!total.meta.changes)return
+ }
  const result=await sendIntakeWebhook(env,{version:1,kind:'recipe-failure',failureId:report.id,timestamp:report.timestamp,operation:report.operation,origin:report.origin,status:report.status??null,reason:report.reason});
  if(!result.ok)console.error('recipe-support webhook delivery not confirmed: '+result.code)
 }
@@ -927,6 +952,11 @@ async function handle(req,env,ctx){
  requireAuth(auth);if(!auth.bot&&!['GET','HEAD'].includes(m))sameOrigin(req);
  if(p==='/api/support/save-failure'&&m==='POST'){requireAuth(auth,true);let d=await readJson(req,2048);const validId=v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v);
   if(!validId(d.id)||!['create','edit'].includes(d.operation)||!['connection','unexpected-response'].includes(d.failureType))fail(400,'Invalid support report');
+  // Retry IDs and equivalent browser-reported failures share one notification
+  // across the household. Keep the first detailed report; do not let a client
+  // fill the inbox or repeatedly wake the Recipe Bot with fabricated failures.
+  if(await first(env,'SELECT id FROM recipe_support_failures WHERE id=?',d.id))return json({received:true,coalesced:true});
+  if(!await claimClientSupportReport(env,d.operation,d.failureType))return json({received:true,coalesced:true});
   await recordSaveFailure(env,{kind:'recipe-save-failure',id:d.id,timestamp:new Date().toISOString(),operation:d.operation,origin:'household-app',status:Number.isInteger(d.status)&&d.status>=400&&d.status<=599?d.status:null,reason:d.failureType==='connection'?'Connection failed during save; outcome unconfirmed':'Unexpected response during save; outcome unconfirmed',recipeId:validId(d.recipeId)?d.recipeId:null,expectedRevision:Number.isInteger(d.revision)&&d.revision>0?d.revision:null,errorType:d.failureType},ctx);
   return json({received:true})}
 

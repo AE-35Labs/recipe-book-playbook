@@ -57,6 +57,12 @@ For optional incoming email, SMS, and native Share Sheet automation, use an inde
 
 Push requires HTTPS and supported browsers; iPhone/iPad web push requires an installed Home Screen web app and explicit permission. Configure VAPID and enroll each device in app settings. Notifications are best-effort; in-app status remains available. Re-enroll after restoring. Do not send routine successes through unrelated channels. Test support with synthetic data only.
 
+### Intake and support abuse protections
+
+URL and photo requests share atomic database-enforced limits: eight new requests per authenticated actor per rolling hour, twelve pending requests household-wide, and forty new requests household-wide per rolling hour. Duplicate or already-saved requests do not consume new reservations. These limits cover app intake, not ingestion directly through a separately hosted external processor. Manual entry and existing owner and guest permissions are unchanged.
+
+Browser-reported save failures are untrusted until verified. Equivalent reports (same operation and failure type) coalesce household-wide for five minutes; at most six new browser-reported support incidents are accepted per fifteen minutes. Server-generated failures remain independently recorded in the durable support inbox; equivalent server alerts share a five-minute cooldown and at most twelve new alert groups per fifteen minutes. Suppressed server alerts leave their diagnostic records available for investigation. No additional runtime secret or migration is needed.
+
 ## 4. Backups and restore
 
 Choose a schedule (daily when actively adding recipes), a private encrypted storage location separate from the source repository, retention appropriate for your data, and an owner for alerting on failure. Owner Settings offers Markdown and JSON for portability and a ZIP for complete recipe data recovery. ZIP includes recipe IDs/revisions, archive timestamps, tags, favorites/dislikes, cook events, photo bytes, canonical source-item IDs, safe hashed guest ownership and publication idempotency metadata. It deliberately excludes runtime secrets, device/session credentials, webhook config, push subscriptions, intake history and support reports. These items must be separately reconfigured and historical intake jobs must not be blindly replayed.
